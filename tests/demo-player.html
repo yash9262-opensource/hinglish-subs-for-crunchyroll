@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CR Hinglish Subs — Local Demo Player</title>
+  <link rel="stylesheet" href="../src/content/overlay.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0c12;
+      color: #f3f4f6;
+      font-family: "Segoe UI", "Roboto", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px;
+      gap: 18px;
+    }
+    h1 { font-size: 20px; color: #f47521; }
+    .sub { font-size: 13px; color: #9ca3af; }
+    .player-stage {
+      position: relative;
+      width: min(920px, 95vw);
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+    .panel {
+      width: min(920px, 95vw);
+      background: #141621;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    button, select {
+      background: #232636;
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { border-color: #f47521; }
+    button.primary { background: #f47521; color: #0b0c10; border-color: #f47521; }
+    .status { font-size: 12px; color: #ffd166; margin-left: auto; }
+  </style>
+</head>
+<body>
+  <div>
+    <h1>Crunchyroll Hinglish Subs &amp; Speed — Local Demo Sandbox</h1>
+    <p class="sub">Previews real-time ASS parsing, AnimeAcademy Hinglish translation, Dual-Sub mode, top signs, and Playback Speed control offline.</p>
+  </div>
+
+  <div class="player-stage" id="vilosRoot">
+    <video id="demoVideo" controls muted playsinline></video>
+  </div>
+
+  <div class="panel">
+    <button id="btnPlay" class="primary">Play / Pause</button>
+    <button id="btnToggleHi">Toggle Hinglish (H)</button>
+    <button id="btnDual">Mode: Dual (D)</button>
+    <select id="selStyle">
+      <option value="animeacademy">AnimeAcademy Fansub</option>
+      <option value="casual">Casual Hinglish</option>
+      <option value="clean_hindi">Clean Roman Hindi</option>
+    </select>
+    <button id="btnSlow">Speed −0.25 ([)</button>
+    <button id="btnReset">1.0x (\)</button>
+    <button id="btnFast">Speed +0.25 (])</button>
+    <span class="status" id="demoStatus">Ready • 1x</span>
+  </div>
+
+  <script src="../src/shared/defaults.js"></script>
+  <script src="../src/shared/anime-glossary.js"></script>
+  <script src="../src/shared/hinglish-engine.js"></script>
+  <script src="../src/shared/subtitle-parser.js"></script>
+  <script>
+    // Mock offline chrome.* API so content.js runs standalone inside this demo page
+    (function () {
+      var Engine = CRH.HinglishEngine;
+      var Defaults = CRH.Defaults;
+      var MSG = CRH.MSG;
+
+      var mockSettings = Defaults.mergeSettings({ displayMode: 'dual', stylePreset: 'animeacademy' });
+      var mockTranslations = {
+        'What the hell?!': 'Yeh kya bakwas hai?!',
+        'Shibuya Station — Midnight': 'Shibuya Station — Raat ke 12 Baje',
+        "Don't underestimate me!": 'Mujhe kam mat samajhna!',
+        'Watch out, Gojo-senpai!': 'Sambhal ke, Gojo-senpai!',
+        'Domain Expansion!': 'Domain Expansion!',
+        'Are you kidding me?!': 'Mazaak kar rahe ho kya?!',
+        "I won't forgive you!": 'Main tumhe maaf nahi karunga!',
+        'Leave it to me!': 'Mujh pe chhod do!'
+      };
+      var msgListeners = [];
+      var storeListeners = [];
+
+      window.__DEMO_LISTENERS__ = msgListeners;
+      window.__DEMO_SETTINGS__ = mockSettings;
+      window.__DEMO_DISPATCH__ = function (msg) {
+        msgListeners.forEach(function (fn) { fn(msg, {}, function () {}); });
+      };
+
+      window.chrome = {
+        storage: {
+          sync: {
+            get: function (_, cb) { var o = {}; o[Defaults.STORAGE_KEY] = mockSettings; cb(o); },
+            set: function (obj, cb) {
+              if (obj[Defaults.STORAGE_KEY]) {
+                mockSettings = Defaults.mergeSettings(obj[Defaults.STORAGE_KEY]);
+                window.__DEMO_SETTINGS__ = mockSettings;
+                storeListeners.forEach(function (fn) {
+                  var c = {};
+                  c[Defaults.STORAGE_KEY] = { newValue: mockSettings };
+                  fn(c);
+                });
+              }
+              if (cb) cb();
+            }
+          },
+          local: { get: function (_, cb) { cb({}); }, set: function (_, cb) { if (cb) cb(); } },
+          onChanged: { addListener: function (fn) { storeListeners.push(fn); } }
+        },
+        runtime: {
+          lastError: null,
+          onMessage: { addListener: function (fn) { msgListeners.push(fn); } },
+          sendMessage: function (msg, cb) {
+            if (msg.type === MSG.TRANSLATE_BATCH) {
+              var out = (msg.texts || []).map(function (t) {
+                var pre = Engine.preprocessForTranslation(t, mockSettings);
+                if (pre.direct !== undefined) return pre.direct;
+                return mockTranslations[t] || t;
+              });
+              if (cb) setTimeout(function () { cb({ ok: true, translations: out }); }, 80);
+              return;
+            }
+            if (msg.type === MSG.PLAYER_STATE_UPDATE) {
+              var st = document.getElementById('demoStatus');
+              if (st) st.textContent = 'Translated ' + msg.translatedCount + '/' + msg.cueCount + ' • ' + Defaults.formatSpeed(msg.speed);
+            }
+            if (cb) cb({ ok: true });
+          }
+        }
+      };
+    })();
+  </script>
+  <script src="../src/content/content.js"></script>
+  <script>
+    // Draw animated anime-style scene on a canvas and stream it into <video>
+    (function () {
+      var canvas = document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 720;
+      var ctx = canvas.getContext('2d');
+      var t0 = performance.now();
+
+      function draw() {
+        var t = (performance.now() - t0) / 1000;
+        var grad = ctx.createLinearGradient(0, 0, 1280, 720);
+        grad.addColorStop(0, '#101426');
+        grad.addColorStop(0.55, '#1d1f3a');
+        grad.addColorStop(1, '#361a14');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1280, 720);
+
+        // Moving subtle speed lines
+        ctx.strokeStyle = 'rgba(244, 117, 33, 0.16)';
+        ctx.lineWidth = 2;
+        for (var i = 0; i < 16; i++) {
+          var y = ((i * 55 + t * 90) % 760) - 20;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(1280, y - 40);
+          ctx.stroke();
+        }
+
+        // Glow ring
+        ctx.beginPath();
+        ctx.arc(640 + Math.sin(t * 0.9) * 120, 320 + Math.cos(t * 1.1) * 40, 110 + Math.sin(t * 3) * 10, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(244, 117, 33, 0.22)';
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#f47521';
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.font = 'bold 26px "Trebuchet MS", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ANIME DEMO STREAM — ' + t.toFixed(1) + 's', 640, 330);
+
+        requestAnimationFrame(draw);
+      }
+      draw();
+
+      var video = document.getElementById('demoVideo');
+      if (canvas.captureStream) {
+        video.srcObject = canvas.captureStream(30);
+        video.play().catch(function () {});
+      }
+
+      var sampleAss = [
+        '[Script Info]',
+        'Title: Demo Anime',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:00.50,0:00:04.00,Default,Yuji,0,0,0,,What the hell?!',
+        'Dialogue: 0,0:00:01.00,0:00:06.00,Signs,Sign,0,0,0,,{\\an8}Shibuya Station — Midnight',
+        'Dialogue: 0,0:00:04.20,0:00:08.00,Default,Gojo,0,0,0,,Don\'t underestimate me!',
+        'Dialogue: 0,0:00:08.20,0:00:12.00,Default,Megumi,0,0,0,,Watch out, Gojo-senpai!',
+        'Dialogue: 0,0:00:12.20,0:00:16.00,Default,Gojo,0,0,0,,{\\i1}Domain Expansion!{\\i0}',
+        'Dialogue: 0,0:00:16.20,0:00:20.00,Default,Enemy,0,0,0,,Are you kidding me?!',
+        'Dialogue: 0,0:00:20.20,0:00:24.00,Default,Yuji,0,0,0,,I won\'t forgive you!',
+        'Dialogue: 0,0:00:24.20,0:00:29.00,Default,Gojo,0,0,0,,Leave it to me!'
+      ].join('\n');
+
+      setTimeout(function () {
+        window.__DEMO_DISPATCH__({
+          type: CRH.MSG.SUBTITLE_DATA,
+          rawText: sampleAss,
+          format: 'ass',
+          sourceLang: 'en-US',
+          rawHash: 'demo-ass-v1'
+        });
+      }, 250);
+
+      document.getElementById('btnPlay').addEventListener('click', function () {
+        if (video.paused) video.play(); else video.pause();
+      });
+      document.getElementById('btnToggleHi').addEventListener('click', function () {
+        var next = Object.assign({}, window.__DEMO_SETTINGS__, { enabled: !window.__DEMO_SETTINGS__.enabled });
+        window.__DEMO_SETTINGS__ = next;
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SETTINGS_UPDATED, settings: next });
+      });
+      document.getElementById('btnDual').addEventListener('click', function () {
+        var cur = window.__DEMO_SETTINGS__.displayMode;
+        var mode = cur === 'hinglish' ? 'dual' : cur === 'dual' ? 'original' : 'hinglish';
+        var next = Object.assign({}, window.__DEMO_SETTINGS__, { displayMode: mode });
+        window.__DEMO_SETTINGS__ = next;
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SETTINGS_UPDATED, settings: next });
+        this.textContent = 'Mode: ' + mode.toUpperCase() + ' (D)';
+      });
+      document.getElementById('selStyle').addEventListener('change', function (e) {
+        var next = Object.assign({}, window.__DEMO_SETTINGS__, { stylePreset: e.target.value });
+        window.__DEMO_SETTINGS__ = next;
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SETTINGS_UPDATED, settings: next });
+      });
+      document.getElementById('btnSlow').addEventListener('click', function () {
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SET_SPEED, speed: Math.max(0.25, video.playbackRate - 0.25) });
+      });
+      document.getElementById('btnReset').addEventListener('click', function () {
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SET_SPEED, speed: 1.0 });
+      });
+      document.getElementById('btnFast').addEventListener('click', function () {
+        window.__DEMO_DISPATCH__({ type: CRH.MSG.SET_SPEED, speed: Math.min(4.0, video.playbackRate + 0.25) });
+      });
+    })();
+  </script>
+</body>
+</html>

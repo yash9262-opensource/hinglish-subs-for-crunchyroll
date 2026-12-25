@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CR Hinglish</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="../../icons/icon48.png" alt="Logo" class="brand-icon" />
+        <div class="brand-text">
+          <h1>CR Hinglish</h1>
+          <span class="brand-sub">Simple Subtitles &amp; Speed</span>
+        </div>
+      </div>
+      <span id="statusBadge" class="status-badge status-idle">Checking…</span>
+    </header>
+
+    <div id="progressWrap" class="progress-wrap hidden">
+      <div class="progress-meta">
+        <span id="progressLabel">Loading subtitles…</span>
+        <span id="progressCount">0 / 0</span>
+      </div>
+      <div class="progress-bar">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+    </div>
+
+    <!-- 1. Hinglish ON/OFF -->
+    <div class="card">
+      <div class="row-between">
+        <div>
+          <div class="label-title">Hinglish Subtitles</div>
+          <div class="label-hint" id="enabledHint">ON: Sirf Hinglish dikhega (English hidden)</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="enabledToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 2. Subtitle Size & Background -->
+    <div class="card">
+      <div class="preview-box">
+        <div id="previewCue" class="preview-cue">Yeh kya bakwas hai?!</div>
+      </div>
+
+      <div class="field-group">
+        <div class="row-between">
+          <span class="label-title">Subtitle Size</span>
+          <div class="inline-btns">
+            <button type="button" id="sizeMinus" class="btn-chip btn-sm">A−</button>
+            <span id="sizeVal" class="mono-badge">26px</span>
+            <button type="button" id="sizePlus" class="btn-chip btn-sm">A+</button>
+          </div>
+        </div>
+        <input type="range" id="fontSize" class="range" min="14" max="48" step="1" />
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">Background</span>
+        <div class="segmented" id="bgStyleGroup">
+          <button type="button" class="seg-btn" data-value="transparent">Transparent</button>
+          <button type="button" class="seg-btn" data-value="black">Black Tint</button>
+          <button type="button" class="seg-btn" data-value="white">White Tint</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. Playback Speed -->
+    <div class="card speed-card">
+      <div class="row-between">
+        <div>
+          <div class="label-title">Playback Speed</div>
+          <div class="label-hint">Keys: <code>[</code> <code>]</code> • <code>\</code> 1x</div>
+        </div>
+        <div id="speedDisplay" class="speed-readout">1x</div>
+      </div>
+
+      <div class="speed-controls-row">
+        <button type="button" id="speedMinus" class="btn-chip">−0.25</button>
+        <button type="button" id="speedReset" class="btn-chip btn-accent-outline">1.0x</button>
+        <button type="button" id="speedPlus" class="btn-chip">+0.25</button>
+      </div>
+
+      <input type="range" id="speedSlider" class="range" min="0.25" max="4" step="0.05" value="1" />
+
+      <div id="speedPresets" class="preset-grid"></div>
+    </div>
+
+    <footer class="footer">
+      <code>H</code> Hinglish • <code>[ / ]</code> Speed • <code>\</code> 1x • <code>Alt -/+</code> Size
+    </footer>
+  </div>
+
+  <script src="../shared/defaults.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
