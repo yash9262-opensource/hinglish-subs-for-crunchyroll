@@ -268,6 +268,11 @@
 
       if (!clean) continue;
 
+      // Reject WebVTT storyboard / thumbnail sprite cues (e.g. sprite.jpg#xywh=0,0,160,90)
+      if (/#xywh=/i.test(clean) || /\.(?:jpe?g|png|webp|gif)(?:#|\?|$)/i.test(clean)) {
+        continue;
+      }
+
       cues.push({
         id: 0,
         startMs: startMs,
@@ -281,9 +286,14 @@
       });
     }
 
+    var deduped = deduplicateCues(cues);
+    if (deduped.length === 0) {
+      return { format: 'unknown', cues: [] };
+    }
+
     return {
       format: format,
-      cues: deduplicateCues(cues)
+      cues: deduped
     };
   }
 

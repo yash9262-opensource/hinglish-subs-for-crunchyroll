@@ -664,6 +664,21 @@
     setTimeout(syncFromTextTracks, 1200);
   }
 
+  function resetEpisodeLocal() {
+    cues = [];
+    translations.clear();
+    pendingIds.clear();
+    currentRawHash = '';
+    prefetchGeneration++;
+    activeWorkers = 0;
+    lastRenderKey = '';
+    lastReportedCount = -1;
+    retryCooldownUntil = 0;
+    if (topContainerEl) topContainerEl.innerHTML = '';
+    if (bottomContainerEl) bottomContainerEl.innerHTML = '';
+    reportPlayerState();
+  }
+
   // --- Subtitle Loading & Priority Prefetch Queue ---
   function loadSubtitleData(payload) {
     if (!payload || !payload.rawText) return;
@@ -682,7 +697,10 @@
     translations.clear();
     pendingIds.clear();
     prefetchGeneration++;
+    activeWorkers = 0;
     lastRenderKey = '';
+    lastReportedCount = -1;
+    retryCooldownUntil = 0;
 
     updateNativeSubtitleVisibility(true);
     triggerPrefetch(true);
@@ -1004,13 +1022,17 @@
     if (videos.length === 0) return null;
     if (videos.length === 1) return videos[0];
     var best = null;
-    var bestArea = -1;
+    var bestScore = -1;
     for (var i = 0; i < videos.length; i++) {
       var v = videos[i];
       var r = v.getBoundingClientRect();
       var area = r.width * r.height;
-      if (area > bestArea) {
-        bestArea = area;
+      if (r.width < 120 || r.height < 80) continue;
+      var readyBonus = v.readyState > 0 ? 1000000 : 0;
+      var playingBonus = !v.paused && !v.ended ? 500000 : 0;
+      var score = readyBonus + playingBonus + area;
+      if (score > bestScore) {
+        bestScore = score;
         best = v;
       }
     }
@@ -1099,6 +1121,11 @@
       if (!message || !message.type) return false;
       if (message.type === MSG.SUBTITLE_DATA) {
         loadSubtitleData(message);
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (message.type === MSG.EPISODE_CHANGED) {
+        resetEpisodeLocal();
         sendResponse({ ok: true });
         return false;
       }

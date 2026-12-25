@@ -30,6 +30,7 @@ var VALID_SL_CODES = {
 };
 
 var SKIP_EXT_RE = /\.(?:mp4|m4s|m4a|m4v|ts|m3u8|mpd|js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|gif|svg|ico|wasm|map|json|xml)(\?|$)/i;
+var THUMB_URL_RE = /thumb|sprite|storyboard|preview|chapter|bif/i;
 var SUB_URL_RE = /\.(?:ass|vtt|srt)(\?|$)|\/subtitles\/|\/subs\/|\/evs3\/.*\.(?:txt|ass|vtt)|v\.vrv\.co\/.*\/assets\//i;
 
 function sanitizeSourceLang(lang) {
@@ -45,6 +46,8 @@ function getOrCreateTabState(tabId) {
     st = {
       tracks: [],
       seenSubUrls: {},
+      watchEpisodeId: '',
+      audioLocale: '',
       activeTrackUrl: '',
       activeTrackLang: '',
       format: '',
@@ -63,6 +66,30 @@ function getOrCreateTabState(tabId) {
     tabState.set(tabId, st);
   }
   return st;
+}
+
+function resetTabEpisodeState(tabId, newEpisodeId) {
+  var st = getOrCreateTabState(tabId);
+  st.tracks = [];
+  st.seenSubUrls = {};
+  st.activeTrackUrl = '';
+  st.activeTrackLang = '';
+  st.format = '';
+  st.mediaKey = '';
+  st.audioLocale = '';
+  st.rawHash = '';
+  st.lastSubtitlePayload = null;
+  st.captureMethod = '';
+  st.cueCount = 0;
+  st.translatedCount = 0;
+  st.lastError = '';
+  if (newEpisodeId) st.watchEpisodeId = newEpisodeId;
+  st.updatedAt = Date.now();
+  try {
+    chrome.tabs.sendMessage(tabId, { type: MSG.EPISODE_CHANGED, episodeId: newEpisodeId || '' }, function () {
+      void chrome.runtime.lastError;
+    });
+  } catch (e) { /* ignore */ }
 }
 
 var ANIME_ACADEMY_SYSTEM_PROMPT = [
@@ -152,32 +179,46 @@ function normalizeTrackLocale(loc) {
   return String(loc || '').trim().toLowerCase().replace(/_/g, '-');
 }
 
-function scoreTrack(track, preferred) {
+function scoreTrack(track, preferred, audioLocale) {
   var lang = normalizeTrackLocale(track.language || track.locale);
+  if (!lang || lang === 'none') return -100;
   var pref = normalizeTrackLocale(preferred);
+  var audio = normalizeTrackLocale(audioLocale);
   var formatBonus = track.format === 'ass' ? 3 : track.format === 'vtt' ? 2 : 1;
 
-  if (pref && pref !== 'auto') {
-    if (lang === pref) return 100 + formatBonus;
-    if (lang.split('-')[0] === pref.split('-')[0]) return 80 + formatBonus;
+  // Audio-aware bonus:
+  // - English Dub audio -> prefer Closed Captions ('caption') over Signs & Songs ('subtitle')
+  // - Japanese/other audio -> prefer full dialogue 'subtitle' over 'caption'
+  var kindBonus = 0;
+  if (audio && audio.indexOf('en') === 0) {
+    if (track.kind === 'caption') kindBonus = 25;
+  } else if (track.kind === 'subtitle') {
+    kindBonus = 25;
   }
 
-  // Auto priority: English (for full AnimeAcademy Hinglish translation) > Hindi (transliterated) > others
-  if (lang === 'en-us') return 70 + formatBonus;
-  if (lang === 'en-gb' || lang === 'en-in') return 65 + formatBonus;
-  if (lang === 'en' || lang.indexOf('en-') === 0) return 60 + formatBonus;
-  if (lang === 'hi-in' || lang === 'hi' || lang.indexOf('hi-') === 0) return 50 + formatBonus;
+  if (pref && pref !== 'auto') {
+    if (lang === pref) return 100 + kindBonus + formatBonus;
+    if (lang.split('-')[0] === pref.split('-')[0]) return 80 + kindBonus + formatBonus;
+  }
+
+  // Auto priority: English (for full Hinglish translation) > Hindi Official > others
+  if (lang === 'en-us') return 70 + kindBonus + formatBonus;
+  if (lang === 'en-gb' || lang === 'en-in') return 65 + kindBonus + formatBonus;
+  if (lang === 'en' || lang.indexOf('en-') === 0) return 60 + kindBonus + formatBonus;
+  if (lang === 'hi-in' || lang === 'hi' || lang.indexOf('hi-') === 0) return 50 + kindBonus + formatBonus;
   return 10 + formatBonus;
 }
 
-function pickBestTrack(tracks, preferredSourceLang) {
+function pickBestTrack(tracks, preferredSourceLang, audioLocale) {
   if (!Array.isArray(tracks) || tracks.length === 0) return null;
-  var valid = tracks.filter(function (t) { return t && t.url; });
+  var valid = tracks.filter(function (t) {
+    return t && t.url && normalizeTrackLocale(t.language || t.locale) !== 'none' && !THUMB_URL_RE.test(t.url);
+  });
   if (valid.length === 0) return null;
   var best = valid[0];
-  var bestScore = scoreTrack(best, preferredSourceLang);
+  var bestScore = scoreTrack(best, preferredSourceLang, audioLocale);
   for (var i = 1; i < valid.length; i++) {
-    var sc = scoreTrack(valid[i], preferredSourceLang);
+    var sc = scoreTrack(valid[i], preferredSourceLang, audioLocale);
     if (sc > bestScore) {
       best = valid[i];
       bestScore = sc;
@@ -208,7 +249,8 @@ function mergeTracks(existing, incoming) {
         url: url,
         language: lang,
         label: t.label || formatTrackLabel(lang, fmt),
-        format: fmt
+        format: fmt,
+        kind: t.kind || 'subtitle'
       };
       byUrl[key] = item;
       merged.push(item);
@@ -274,9 +316,10 @@ function fetchAndBroadcastTrack(tabId, track, methodLabel) {
       throw err;
     })
     .then(function (rawText) {
-      var format = Parser.detectFormat(rawText);
-      if (format === 'unknown') {
-        throw new Error('Unrecognized subtitle format');
+      var parsedCheck = Parser.parse(rawText);
+      var format = parsedCheck.format;
+      if (format === 'unknown' || !parsedCheck.cues || parsedCheck.cues.length === 0) {
+        throw new Error('Empty or non-dialogue subtitle file');
       }
       var rawHash = Defaults.hashString(rawText.slice(0, 2000) + '|' + rawText.length);
       var langGuess = track.language || guessLangFromSubUrl(track.url) || 'en-US';
@@ -342,11 +385,21 @@ if (chrome.tabs && chrome.tabs.onUpdated) {
     var url = changeInfo.url || (tab && tab.url) || '';
     if (/crunchyroll\.com/i.test(url)) {
       crunchyrollTabs.add(tabId);
+      var m = url.match(/crunchyroll\.com\/watch\/([A-Z0-9]+)/i);
+      if (m) {
+        var newEpId = m[1];
+        var st = getOrCreateTabState(tabId);
+        if (st.watchEpisodeId && st.watchEpisodeId !== newEpId) {
+          resetTabEpisodeState(tabId, newEpId);
+        } else {
+          st.watchEpisodeId = newEpId;
+        }
+      }
     }
   });
 }
 
-// Observational MV3 webRequest hook — catches SubtitlesOctopus/JASSUB Web Worker subtitle fetches!
+// Observational MV3 webRequest hook — backup capture ONLY when playback API didn't already load a track
 if (chrome.webRequest && chrome.webRequest.onCompleted) {
   chrome.webRequest.onCompleted.addListener(
     function (details) {
@@ -362,7 +415,7 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
         var isCrDomain = /crunchyroll\.com|vrv\.co|crunchyrollsvc\.com/i.test(url);
         if (!crunchyrollTabs.has(details.tabId) && !isCrDomain) return;
 
-        if (SKIP_EXT_RE.test(url)) return;
+        if (SKIP_EXT_RE.test(url) || THUMB_URL_RE.test(url)) return;
 
         var ct = getHeaderValue(details.responseHeaders, 'content-type').toLowerCase();
         var looksByUrl = SUB_URL_RE.test(url);
@@ -375,12 +428,18 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
         if (details.statusCode && (details.statusCode < 200 || details.statusCode >= 300)) return;
 
         var st = getOrCreateTabState(details.tabId);
+        // Never overwrite an authoritative playback API track with a random CDN/thumbnail request!
+        if (st.activeTrackUrl && st.captureMethod === 'api') return;
+        // If we know the language from the URL, skip non-English/non-Hindi tracks
+        var guessedLang = guessLangFromSubUrl(url);
+        if (guessedLang && !/^(?:en|hi)/i.test(guessedLang)) return;
+
         if (st.seenSubUrls[url]) return;
         st.seenSubUrls[url] = Date.now();
 
         fetchAndBroadcastTrack(
           details.tabId,
-          { url: url, language: guessLangFromSubUrl(url) || 'en-US', format: '' },
+          { url: url, language: guessedLang || 'en-US', format: '' },
           'webRequest'
         );
       } catch (e) {
@@ -841,22 +900,21 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     }
     var st = getOrCreateTabState(tabId);
     var incomingMedia = message.mediaId || '';
+    var incomingAudio = message.audioLocale || '';
+    // Authoritative playback API response: replace track list cleanly when episode/audio changes
     if (incomingMedia && st.mediaKey && incomingMedia !== st.mediaKey) {
-      // New episode detected -> reset episode track state
-      st.tracks = [];
-      st.activeTrackUrl = '';
-      st.rawHash = '';
-      st.cueCount = 0;
-      st.translatedCount = 0;
+      resetTabEpisodeState(tabId, st.watchEpisodeId);
+      st = getOrCreateTabState(tabId);
     }
     if (incomingMedia) st.mediaKey = incomingMedia;
-    st.tracks = mergeTracks(st.tracks, message.tracks || []);
+    if (incomingAudio) st.audioLocale = incomingAudio;
+    st.tracks = mergeTracks([], message.tracks || []);
     st.updatedAt = Date.now();
 
     CRH.Storage.loadSettings().then(function (settings) {
-      var best = pickBestTrack(st.tracks, settings.preferredSourceLang);
-      if (best && best.url !== st.activeTrackUrl) {
-        fetchAndBroadcastTrack(tabId, best).then(sendResponse);
+      var best = pickBestTrack(st.tracks, settings.preferredSourceLang, st.audioLocale);
+      if (best && (best.url !== st.activeTrackUrl || st.captureMethod !== 'api')) {
+        fetchAndBroadcastTrack(tabId, best, 'api').then(sendResponse);
       } else {
         sendResponse({ ok: true, tracks: st.tracks.length });
       }

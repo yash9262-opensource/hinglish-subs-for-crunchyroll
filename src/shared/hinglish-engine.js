@@ -517,6 +517,7 @@
       .replace(/\brahaata\b/gi, 'rehta')
       .replace(/\bpataa\b/gi, 'pata')
       .replace(/\bnahiin\b/gi, 'nahi')
+      .replace(/(^|[.!?\n]\s+)han(?=\s|,|$)/gi, function (_, prefix) { return prefix + 'Haan'; })
       .replace(/d+([aeiou])/g, 'd$1')
       .replace(/\s*\|\|\|\s*/g, ' ||| ')
       .replace(/[ \t]{2,}/g, ' ')

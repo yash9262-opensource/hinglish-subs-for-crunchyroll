@@ -288,6 +288,25 @@ assertEqual(Engine.applyHindiGender('tum kya karoge?', 'female', 'male'), 'tum k
 var exactFem = Engine.preprocessForTranslation("I won't forgive you!", { stylePreset: 'animeacademy' }, { speakerGender: 'female', addresseeGender: 'male' });
 assertEqual(exactFem.direct, 'Main tumhe maaf nahi karungi!', 'exact phrase conjugates for female speaker');
 
+// --- 10. Thumbnail Sprite VTT Rejection & Sync Hardening ---
+var thumbVtt = [
+  'WEBVTT',
+  '',
+  '00:00:00.000 --> 00:00:05.000',
+  'sprite_01.jpg#xywh=0,0,160,90',
+  '',
+  '00:00:05.000 --> 00:00:10.000',
+  'sprite_01.jpg#xywh=160,0,160,90'
+].join('\n');
+var parsedThumb = Parser.parse(thumbVtt);
+assertEqual(parsedThumb.format, 'unknown', 'rejects thumbnail sprite VTT format');
+assertEqual(parsedThumb.cues.length, 0, 'rejects thumbnail sprite VTT cues');
+
+assertEqual(globalThis.CRH.MSG.EPISODE_CHANGED, 'CRH_EPISODE_CHANGED', 'MSG has EPISODE_CHANGED');
+var polishTest = Glossary.refineStyle('Yadi tum meri aagya ka palan karo toh dhyan rahen.', 'animeacademy');
+assert(polishTest.indexOf('Agar') !== -1 && polishTest.indexOf('order') !== -1 && polishTest.indexOf('sambhal ke') !== -1, 'refines yadi/aagya/dhyan rahen', polishTest);
+assertEqual(Engine.normalizeRomanizedHindi('Han pita ji.'), 'Haan pita ji.', 'fixes sentence-initial Han -> Haan');
+
 // Check stats
 var stats = Glossary.getStats();
 assert(stats.phraseCount >= 220, 'glossary has >= 220 anime phrases', stats.phraseCount);

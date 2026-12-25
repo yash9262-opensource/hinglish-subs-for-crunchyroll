@@ -660,6 +660,10 @@
     ['\\bis\\s+kshan\\b', 'is pal', 'is waqt', 'is pal'],
     ['\\bpratyek\\s+din\\b', 'roz', 'har roz', 'rozana'],
     ['\\bsabhi\\s+log\\b', 'sab log'],
+    ['\\bdhyan\\s+rahen\\b', 'sambhal ke'],
+    ['\\bdhyan\\s+rakhen\\b', 'sambhal ke'],
+    ['\\byadi\\b', 'agar'],
+    ['\\baagya\\b', 'order', 'order', 'hukm'],
 
     // PHINC / IITG-HingCoS English Compound Verbs (highest priority before single words)
     ['\\bprayas\\s+karo\\b', 'try karo'],
